@@ -1,0 +1,12 @@
+# Reglas de OWASP ZAP (formato: ID<TAB>ACCIÓN<TAB>comentario)
+# ACCIÓN: IGNORE | WARN | FAIL
+# Aquí decides qué alertas rompen el pipeline (FAIL) y cuáles solo avisan (WARN).
+# IDs de referencia: https://www.zaproxy.org/docs/alerts/
+10021	WARN	(X-Content-Type-Options faltante)
+10020	WARN	(X-Frame-Options faltante)
+10038	FAIL	(Content Security Policy no configurada)
+40018	FAIL	(Inyección SQL)
+40012	FAIL	(XSS reflejado)
+40014	FAIL	(XSS persistente)
+90022	WARN	(Application Error disclosure)
+10202	WARN	(Ausencia de tokens anti-CSRF)

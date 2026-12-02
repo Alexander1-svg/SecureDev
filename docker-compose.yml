@@ -1,0 +1,61 @@
+# ============================================================
+# docker-compose de la auditoría (Docker Desktop)
+#
+#   app-vulnerable : la aplicación objetivo (puerto host 5001)
+#   zap            : OWASP ZAP full-scan (escaneo ACTIVO) -> reportes
+#   jenkins        : servidor Jenkins para el pipeline CI/CD (puerto 8080)
+#
+# Uso:
+#   docker compose up -d --build app-vulnerable   # levanta la app
+#   docker compose run --rm zap                    # escaneo ZAP -> ./zap-reports
+#   docker compose up -d --build jenkins           # levanta Jenkins
+# ============================================================
+services:
+
+  app-vulnerable:
+    build: .
+    ports:
+      # HOST:CONTENEDOR. Host 5001 (el 5000 estaba ocupado en Windows).
+      # ZAP NO usa este puerto; escanea por la red interna (app-vulnerable:5000).
+      - "5001:5000"
+    networks:
+      - secnet
+
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    # zap-full-scan.py = escaneo ACTIVO: spider + ataques (XSS, inyección...).
+    # Más completo que baseline. Tarda varios minutos. Reportes HTML y JSON.
+    # -I = no marcar el proceso como fallido por las alertas encontradas.
+    command: >
+      zap-full-scan.py
+      -t http://app-vulnerable:5000
+      -r zap-report.html
+      -J zap-report.json
+      -I
+    volumes:
+      - ./zap-reports:/zap/wrk:rw
+    depends_on:
+      - app-vulnerable
+    networks:
+      - secnet
+
+  jenkins:
+    build: ./jenkins          # imagen de Jenkins con el CLI de Docker incluido
+    user: root                # para poder usar el socket de Docker del host
+    ports:
+      - "8080:8080"           # interfaz web de Jenkins
+      - "50000:50000"         # agentes
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      # Monta el socket de Docker para que el pipeline ejecute docker build/run.
+      # En Docker Desktop (Windows) esta ruta funciona tal cual.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - secnet
+
+networks:
+  secnet:
+    driver: bridge
+
+volumes:
+  jenkins_home:

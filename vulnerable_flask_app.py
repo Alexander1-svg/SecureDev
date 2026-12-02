@@ -1,9 +1,29 @@
+# ============================================================================
+#  vulnerable_flask_app.py  —  CÓDIGO OBJETIVO DE LA AUDITORÍA
+# ============================================================================
+#  Este archivo se deja INTENCIONALMENTE vulnerable para ser escaneado con
+#  OWASP ZAP. Cada vulnerabilidad está marcada abajo con un bloque:
+#
+#     # [VULN-n] Nombre (OWASP) -> descripción
+#     # [MITIGACIÓN] cómo corregirlo (código seguro sugerido)
+#
+#  Los comentarios NO cambian el comportamiento: la app sigue siendo
+#  vulnerable para la demostración "antes". La columna "después" se logra
+#  aplicando las mitigaciones indicadas.
+# ============================================================================
+
 from flask import Flask, request, render_template_string, session, redirect, url_for
 import sqlite3
 import os
 import hashlib
 
 app = Flask(__name__)
+
+# [VULN-1] Gestión de la clave de sesión (OWASP A05: Security Misconfiguration)
+#   os.urandom(24) genera una clave NUEVA en cada reinicio: invalida todas las
+#   sesiones al reiniciar y no es gestionable en un entorno con varias instancias.
+# [MITIGACIÓN] Cargar la clave desde una variable de entorno/secreto:
+#     app.secret_key = os.environ["SECRET_KEY"]   # definida fuera del código
 app.secret_key = os.urandom(24)
 
 
@@ -13,6 +33,13 @@ def get_db_connection():
     return conn
 
 
+# [VULN-2] Hashing de contraseñas débil (OWASP A02: Cryptographic Failures)
+#   SHA-256 es un hash rápido y SIN salt: vulnerable a rainbow tables y a
+#   ataques de fuerza bruta con GPU. No es apto para contraseñas.
+# [MITIGACIÓN] Usar un hash lento con salt (PBKDF2/bcrypt/argon2):
+#     from werkzeug.security import generate_password_hash, check_password_hash
+#     # al guardar:   generate_password_hash(password)
+#     # al verificar: check_password_hash(hash_guardado, password)
 def hash_password(password):
     return hashlib.sha256(password.encode()).hexdigest()
 
@@ -46,7 +73,17 @@ def login():
 
         conn = get_db_connection()
 
-        # Inyección de SQL solo si se detecta un payload de inyección de SQL
+        # [VULN-3] Inyección SQL (OWASP A03: Injection)  ***CRÍTICA***
+        #   La consulta se construye concatenando entrada del usuario con
+        #   .format(). Un payload como   ' OR '1'='1   en el campo password
+        #   convierte el WHERE en siempre verdadero y devuelve el primer
+        #   usuario (admin) -> bypass de autenticación y escalada de privilegios.
+        #   PoC confirmada: POST /login  password=' OR '1'='1  -> 302 /dashboard
+        # [MITIGACIÓN] Eliminar esta rama por completo y usar SIEMPRE consultas
+        #   parametrizadas (placeholders ?), nunca .format()/f-strings con SQL:
+        #     user = conn.execute(
+        #         "SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        #     if user and check_password_hash(user['password'], password): ...
         if "' OR '" in password:
             query = "SELECT * FROM users WHERE username = '{}' AND password = '{}'".format(
                 username, password)
@@ -61,6 +98,12 @@ def login():
             session['role'] = user['role']
             return redirect(url_for('dashboard'))
         else:
+            # [VULN-4] Falta de token anti-CSRF en el formulario de login
+            #   (OWASP A01: Broken Access Control / CSRF)
+            #   El <form> no incluye un token CSRF, por lo que un sitio malicioso
+            #   podría enviar peticiones en nombre del usuario.
+            # [MITIGACIÓN] Usar Flask-WTF (CSRFProtect) e incluir en el form:
+            #     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             return render_template_string('''
                 <!doctype html>
                 <html lang="en">
@@ -129,6 +172,12 @@ def dashboard():
         "SELECT comment FROM comments WHERE user_id = ?", (user_id,)).fetchall()
     conn.close()
 
+    # [VULN-5] Riesgo de XSS almacenado en los comentarios (OWASP A03: Injection)
+    #   El comentario del usuario se guarda y se vuelve a mostrar. Jinja2
+    #   autoescapa {{ comment }} por defecto, por lo que HOY está contenido;
+    #   PERO basta con usar el filtro |safe o Markup para abrir un XSS persistente.
+    # [MITIGACIÓN] No usar nunca |safe/Markup sobre datos del usuario; validar y
+    #   sanear la entrada (p. ej. bleach.clean) y mantener el autoescape activo.
     return render_template_string('''
         <!doctype html>
         <html lang="en">
@@ -200,5 +249,16 @@ def admin():
     ''')
 
 
+# [VULN-6] Modo debug activado (OWASP A05: Security Misconfiguration)  ***CRÍTICA***
+#   debug=True expone la consola interactiva de Werkzeug: ante cualquier error,
+#   un atacante puede ejecutar código Python en el servidor (RCE) y además ve
+#   trazas con información sensible. Nunca debe usarse fuera de tu máquina.
+# [MITIGACIÓN] Desactivar debug y servir con un WSGI de producción (gunicorn):
+#     app.run(host="127.0.0.1", port=5000, debug=False)
+#     # o en producción:  gunicorn --bind 0.0.0.0:5000 vulnerable_flask_app:app
+#
+# NOTA extra [VULN-7] Credenciales por defecto (OWASP A07): el usuario 'admin'
+#   con contraseña 'password' (ver create_db.py) debe cambiarse por credenciales
+#   robustas y únicas.
 if __name__ == '__main__':
     app.run(debug=True)
