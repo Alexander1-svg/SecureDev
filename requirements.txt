@@ -6,7 +6,7 @@
 #  (Requieren base Python 3.9; ver Dockerfile.)
 # ===========================================================================
 Flask==2.0.1
-Werkzeug==2.0.1
+Werkzeug==3.1.9
 Jinja2==3.0.1
 itsdangerous==2.0.1
 MarkupSafe==2.0.1
